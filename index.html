@@ -43,16 +43,13 @@
             pointer-events: none; 
         }
 
-        /* ==========================================
-           【修改点1】0号位：使用百分比宽度和等比例缩放
-           80px / 1560px ≈ 5.13%
-           ========================================== */
+        /* 0号位父容器 */
         #btn-0-wrapper {
             position: absolute;
             top: 50%; left: 15%;
             transform: translate(-50%, -50%);
             width: 5.13%; 
-            aspect-ratio: 1 / 1; /* 保持正方形 */
+            aspect-ratio: 1 / 1; 
             z-index: 30;
             cursor: pointer;
         }
@@ -67,6 +64,7 @@
             overflow: hidden; 
         }
 
+        /* 0号位播放时的暗色遮罩 */
         .diamond-shape::after {
             content: '';
             position: absolute;
@@ -86,10 +84,7 @@
             object-fit: cover;
         }
 
-        /* ==========================================
-           【修改点2】进度条：相对于0号位放大
-           90px / 80px = 112.5%
-           ========================================== */
+        /* 进度条 */
         #progress-svg {
             position: absolute;
             top: -6.25%; left: -6.25%;
@@ -105,13 +100,9 @@
             stroke-width: 4;
             stroke-dasharray: 320;
             stroke-dashoffset: 0; 
-            transition: stroke-dashoffset 0.1s linear;
         }
 
-        /* ==========================================
-           【修改点3】轮盘菜单：使用百分比宽度
-           578px / 1560px ≈ 37.05%
-           ========================================== */
+        /* 轮盘菜单 */
         #radial-menu {
             position: absolute;
             top: 50%; left: 15%;
@@ -130,10 +121,7 @@
             object-fit: contain;
         }
 
-        /* ==========================================
-           【修改点4】1-5号位图标：相对于轮盘的百分比
-           90px / 578px ≈ 15.57%
-           ========================================== */
+        /* 1-5号位图标 */
         .menu-item {
             position: absolute;
             width: 15.57%; 
@@ -154,19 +142,20 @@
             object-fit: cover;
         }
 
+        /* 1-5号图标的置灰遮罩逻辑 */
         .menu-item::after {
             content: '';
             position: absolute;
             top: 0; left: 0; width: 100%; height: 100%;
-            background-color: rgba(0, 0, 0, 0.6); 
+            background-color: rgba(0, 0, 0, 0.6);
             opacity: 0;
             transition: opacity 0.3s;
             pointer-events: none;
-            border-radius: 50%;
         }
         .menu-item.disabled::after {
-            opacity: 1; 
+            opacity: 1;
         }
+        /* 【修改点1】删除了 .menu-item.highlight::after { opacity: 0; }，现在选中也会保持置灰 */
 
         .menu-item.highlight {
             transform: translate(-50%, -50%) scale(1.2);
@@ -205,7 +194,7 @@
     </div>
 
     <div id="btn-0-wrapper">
-        <div class="diamond-shape">
+        <div class="diamond-shape" id="btn-0-diamond">
             <img id="btn-0-icon" src="icon-0-1.png" alt="Next Video">
         </div>
         <svg id="progress-svg" viewBox="0 0 90 90">
@@ -219,10 +208,16 @@
 
     let isPlaying = false;
     let nextPlayIndex = 1; 
+    
+    // 【修改点2】新增 isPointerDown 状态，区分“按下”和“拖拽”
+    let isPointerDown = false; 
     let isDragging = false;
+    
     let hoveredItemIndex = null;
+    let animationFrameId = null; 
 
     const btn0 = document.getElementById('btn-0-wrapper');
+    const btn0Diamond = document.getElementById('btn-0-diamond');
     const btn0Icon = document.getElementById('btn-0-icon');
     const videoPlayer = document.getElementById('video-player');
     const radialMenu = document.getElementById('radial-menu');
@@ -233,11 +228,6 @@
     const dragLine = document.getElementById('drag-line');
     const appContainer = document.getElementById('app-container');
 
-    /* ==========================================
-       【修改点5】JS 计算坐标改为百分比 (%)
-       半径 235px / 容器 578px ≈ 40.65%
-       中心点固定在 50%
-       ========================================== */
     const radiusPercent = 40.65; 
     
     menuItems.forEach((item, index) => {
@@ -253,6 +243,18 @@
         btn0Icon.src = `icon-0-${index}.png`;
     }
 
+    function renderProgressBar() {
+        if (!isPlaying) return; 
+        
+        if (videoPlayer.duration) {
+            const progress = videoPlayer.currentTime / videoPlayer.duration;
+            const offset = progress * 320;
+            progressPath.style.strokeDashoffset = offset;
+        }
+        
+        animationFrameId = requestAnimationFrame(renderProgressBar);
+    }
+
     function playVideo(index) {
         videoPlayer.src = `video-${index}.mp4`;
         videoPlayer.style.display = 'block';
@@ -261,24 +263,26 @@
         
         btn0.classList.add('disabled');
         menuItems.forEach(item => item.classList.add('disabled'));
+        
         progressSvg.style.display = 'block'; 
+        
+        if (animationFrameId) cancelAnimationFrame(animationFrameId);
+        renderProgressBar();
     }
-
-    videoPlayer.addEventListener('timeupdate', () => {
-        if (videoPlayer.duration) {
-            const progress = videoPlayer.currentTime / videoPlayer.duration;
-            const offset = progress * 320;
-            progressPath.style.strokeDashoffset = offset;
-        }
-    });
 
     videoPlayer.addEventListener('ended', () => {
         isPlaying = false;
         btn0.classList.remove('disabled');
         menuItems.forEach(item => item.classList.remove('disabled'));
+        
         videoPlayer.style.display = 'none';
         progressPath.style.strokeDashoffset = 0;
         progressSvg.style.display = 'none'; 
+        
+        if (animationFrameId) {
+            cancelAnimationFrame(animationFrameId);
+            animationFrameId = null;
+        }
     });
 
     let startX = 0, startY = 0;
@@ -286,25 +290,35 @@
     btn0.addEventListener('pointerdown', (e) => {
         startX = e.clientX;
         startY = e.clientY;
-        isDragging = true;
+        isPointerDown = true; // 仅记录按下状态
+        isDragging = false;   // 尚未开始拖拽
         
         btn0.setPointerCapture(e.pointerId);
         
-        radialMenu.style.display = 'block';
-        dragLineLayer.style.display = 'block';
-
-        const btnRect = btn0.getBoundingClientRect();
-        const containerRect = appContainer.getBoundingClientRect();
-        const originX = btnRect.left + btnRect.width / 2 - containerRect.left;
-        const originY = btnRect.top + btnRect.height / 2 - containerRect.top;
-        
-        dragLine.setAttribute('x1', originX);
-        dragLine.setAttribute('y1', originY);
-        dragLine.setAttribute('x2', originX);
-        dragLine.setAttribute('y2', originY);
+        // 【修改点3】移除了在这里直接显示轮盘的代码
     });
 
     window.addEventListener('pointermove', (e) => {
+        if (!isPointerDown) return;
+
+        const moveDistance = Math.hypot(e.clientX - startX, e.clientY - startY);
+
+        // 【修改点4】如果移动距离超过 10px，才判定为拖拽，此时再显示轮盘
+        if (!isDragging && moveDistance > 10) {
+            isDragging = true;
+            radialMenu.style.display = 'block';
+            dragLineLayer.style.display = 'block';
+
+            const btnRect = btn0.getBoundingClientRect();
+            const containerRect = appContainer.getBoundingClientRect();
+            const originX = btnRect.left + btnRect.width / 2 - containerRect.left;
+            const originY = btnRect.top + btnRect.height / 2 - containerRect.top;
+            
+            dragLine.setAttribute('x1', originX);
+            dragLine.setAttribute('y1', originY);
+        }
+
+        // 如果还没达到拖拽阈值，不执行后续的连线和高亮逻辑
         if (!isDragging) return;
 
         const containerRect = appContainer.getBoundingClientRect();
@@ -321,10 +335,6 @@
             
             const dist = Math.hypot(e.clientX - itemCenterX, e.clientY - itemCenterY);
             
-            /* ==========================================
-               【修改点6】拖拽吸附判定改为动态计算
-               不再写死 60px，而是根据当前图标实际缩放后的大小来判定
-               ========================================== */
             const hitThreshold = rect.width * 0.8; 
             
             if (dist < hitThreshold) {
@@ -337,24 +347,26 @@
     });
 
     window.addEventListener('pointerup', (e) => {
-        if (!isDragging) return;
-        isDragging = false;
+        if (!isPointerDown) return;
+        isPointerDown = false;
         
         try { btn0.releasePointerCapture(e.pointerId); } catch(err) {}
         
-        radialMenu.style.display = 'none';
-        dragLineLayer.style.display = 'none';
-        menuItems.forEach(item => item.classList.remove('highlight'));
-
-        const moveDistance = Math.hypot(e.clientX - startX, e.clientY - startY);
-        
-        if (moveDistance < 10) {
+        // 【修改点5】根据是否发生了拖拽，执行不同的逻辑
+        if (!isDragging) {
+            // 纯点击逻辑
             if (!isPlaying) {
                 playVideo(nextPlayIndex);
                 nextPlayIndex = nextPlayIndex === 5 ? 1 : nextPlayIndex + 1;
                 updateBtn0Icon(nextPlayIndex);
             }
         } else {
+            // 拖拽松手逻辑
+            isDragging = false;
+            radialMenu.style.display = 'none';
+            dragLineLayer.style.display = 'none';
+            menuItems.forEach(item => item.classList.remove('highlight'));
+
             if (hoveredItemIndex !== null) {
                 if (!isPlaying) {
                     playVideo(hoveredItemIndex);
@@ -366,6 +378,7 @@
                 }
             }
         }
+        
         hoveredItemIndex = null;
     });
 
